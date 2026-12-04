@@ -1,5 +1,6 @@
-FROM python:3.10
+FROM python:3.10-slim
 WORKDIR /app
 COPY . /app
-RUN pip install flask
+RUN pip install --no-cache-dir flask
+EXPOSE 5000
 CMD ["python", "src/app.py"]
