@@ -7,4 +7,5 @@ def home():
     return "Hello DevSecOps"
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+    # Binding nécessaire pour permettre l'accès à Flask depuis Docker.
+    app.run(host="0.0.0.0", port=5000)  # nosec B104
