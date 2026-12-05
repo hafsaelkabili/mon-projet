@@ -63,7 +63,10 @@ pipeline {
         stage('DAST - OWASP ZAP') {
             steps {
                 sh '''
-                    python3 src/app.py > app.log 2>&1 &
+                    mkdir -p "$WORKSPACE/zap-output"
+                    chmod 777 "$WORKSPACE/zap-output"
+
+                    venv/bin/python src/app.py > app.log 2>&1 &
                     APP_PID=$!
 
                     trap 'kill $APP_PID 2>/dev/null || true' EXIT
@@ -74,7 +77,9 @@ import urllib.request
 
 for i in range(30):
     try:
-        urllib.request.urlopen('http://127.0.0.1:5000', timeout=2)
+        urllib.request.urlopen(
+            'http://127.0.0.1:5000', timeout=2
+        )
         print('Application Flask disponible')
         break
     except Exception:
@@ -85,12 +90,14 @@ else:
 
                     docker run --rm \
                     --network host \
-                    -v "$WORKSPACE:/zap/wrk/:rw" \
+                    -v "$WORKSPACE/zap-output:/zap/wrk/:rw" \
                     ghcr.io/zaproxy/zaproxy:stable \
                     zap-baseline.py \
                     -t http://127.0.0.1:5000 \
                     -r zap-report.html \
                     -I
+
+                    test -s "$WORKSPACE/zap-output/zap-report.html"
                 '''
             }
         }
@@ -104,8 +111,10 @@ else:
 
     post {
         always {
-            archiveArtifacts artifacts: '*-report.*',
+            archiveArtifacts(
+                artifacts: 'bandit-report.json,gitleaks-report.json,trivy-report.txt,zap-output/zap-report.html',
                 allowEmptyArchive: true
+            )
 
             echo 'Rapports de sécurité archivés.'
         }
