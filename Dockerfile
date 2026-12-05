@@ -1,6 +1,14 @@
-FROM python:3.10-slim
+FROM python:3.12-slim
+
 WORKDIR /app
-COPY . /app
-RUN pip install --no-cache-dir flask
+
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
+
+COPY src/ ./src/
+
 EXPOSE 5000
+
 CMD ["python", "src/app.py"]

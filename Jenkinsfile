@@ -1,55 +1,121 @@
+
 pipeline {
-  agent any
-  stages {
-    stage('Clonage') {
-      steps {
-        git branch: 'main', credentialsId: 'github-token', url: 'https://github.com/hafsaelkabili/mon-projet.git'
-      }
+    agent any
+
+    stages {
+
+        stage('Setup') {
+            steps {
+                sh '''
+                    python3 -m venv venv
+                    venv/bin/pip install --upgrade pip
+                    venv/bin/pip install -r requirements.txt
+                '''
+            }
+        }
+
+        stage('Tests unitaires - Pytest') {
+            steps {
+                sh 'venv/bin/pytest tests/ -v'
+            }
+        }
+
+        stage('SAST - Bandit') {
+            steps {
+                sh '''
+                    venv/bin/bandit -r src/ -ll \
+                    -f json -o bandit-report.json
+                '''
+            }
+        }
+
+        stage('Secrets Scan - Gitleaks') {
+            steps {
+                sh '''
+                    docker run --rm \
+                    -v "$WORKSPACE:/repo" \
+                    zricethezav/gitleaks:latest \
+                    detect -s /repo -v \
+                    --report-format json \
+                    --report-path /repo/gitleaks-report.json
+                '''
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh 'docker build -t mon_app:latest .'
+            }
+        }
+
+        stage('SCA - Trivy') {
+            steps {
+                sh '''
+                    trivy image \
+                    --format table \
+                    --output trivy-report.txt \
+                    --exit-code 0 \
+                    mon_app:latest
+                '''
+            }
+        }
+
+        stage('DAST - OWASP ZAP') {
+            steps {
+                sh '''
+                    python3 src/app.py > app.log 2>&1 &
+                    APP_PID=$!
+
+                    trap 'kill $APP_PID 2>/dev/null || true' EXIT
+
+                    python3 -c "
+import time
+import urllib.request
+
+for i in range(30):
+    try:
+        urllib.request.urlopen('http://127.0.0.1:5000', timeout=2)
+        print('Application Flask disponible')
+        break
+    except Exception:
+        time.sleep(1)
+else:
+    raise SystemExit('Application Flask non disponible')
+"
+
+                    docker run --rm \
+                    --network host \
+                    -v "$WORKSPACE:/zap/wrk/:rw" \
+                    ghcr.io/zaproxy/zaproxy:stable \
+                    zap-baseline.py \
+                    -t http://127.0.0.1:5000 \
+                    -r zap-report.html \
+                    -I
+                '''
+            }
+        }
+
+        stage('Clean') {
+            steps {
+                sh 'rm -rf venv'
+            }
+        }
     }
-    stage('Setup') {
-      steps {
-        sh '''
-          python3 -m venv venv
-          venv/bin/pip install --upgrade pip
-          venv/bin/pip install -r requirements.txt
-        '''
-      }
+
+    post {
+        always {
+            archiveArtifacts artifacts: '*-report.*',
+                allowEmptyArchive: true
+
+            echo 'Rapports de sécurité archivés.'
+        }
+
+        success {
+            echo 'Pipeline DevSecOps réussi !'
+        }
+
+        failure {
+            echo 'Pipeline échoué : vérifier Console Output.'
+        }
     }
-    stage('Tests unitaires') {
-      steps { sh 'venv/bin/pytest tests/' }
-    }
-    stage('SAST - Bandit') {
-      steps { sh 'venv/bin/bandit -r src/ -ll' }
-    }
-    stage('Secrets Scan - Gitleaks') {
-      steps {
-        sh 'docker run --rm -v $(pwd):/repo zricethezav/gitleaks:latest detect -s /repo -v'
-      }
-    }
-    stage('Docker Build + Scan') {
-      steps {
-        sh '''
-          docker build -t mon_app:latest .
-          trivy image mon_app:latest
-        '''
-      }
-    }
-    stage('DAST - OWASP ZAP') {
-      steps {
-        sh '''
-          venv/bin/python src/app.py &
-          sleep 5
-          docker run --rm --network host ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:5000 || true
-          pkill -f src/app.py || true
-        '''
-      }
-    }
-    stage('Clean') {
-      steps { sh 'rm -rf venv' }
-    }
-  }
-  post {
-    success { echo "Pipeline DevSecOps réussi" }
-    failure { echo "Pipeline échoué - faille détectée" }
-  }
 }
